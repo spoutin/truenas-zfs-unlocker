@@ -17,8 +17,8 @@ services:
       - TRUENAS_API_KEY=1-replace-with-your-api-key
       # Set to true only if your remote TrueNAS uses a self-signed certificate
       - SKIP_CERT_VERIFY=false
-      # Check every 10 minutes (supports 5-field, 6-field, 7-field supercronic, or @every)
-      - CRONTAB=0 */10 * * * * * unlock
+      # Check every 10 minutes (standard 5-field cron, or @every 10m)
+      - CRONTAB=*/10 * * * *
       # Map datasets with ZFS__<pool>__<dataset> (nested paths supported via __)
       - ZFS__tank__backups=replace-with-your-passphrase
 
@@ -48,4 +48,4 @@ services:
 #       - TRUENAS_USERNAME=zfs-unlocker
 #       - FILE__TRUENAS_API_KEY=/run/secrets/TRUENAS_API_KEY
 #       - FILE__ZFS__tank__backups=/run/secrets/ZFS_BACKUPS_KEY
-#       - CRONTAB=0 */10 * * * * * unlock
+#       - CRONTAB=*/10 * * * *
