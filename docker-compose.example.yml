@@ -1,0 +1,51 @@
+---
+# Example 1: Environment variables (drop-in replacement for ThorpeJosh/truenas-zfs-unlock)
+services:
+  truenas_unlock:
+    image: ghcr.io/<your-github-username>/truenas-zfs-unlocker:latest
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      - TZ=America/Chicago
+      - TRUENAS_HOST=10.0.0.1:443
+      # Recommended for TrueNAS 27.0+ (uses non-deprecated auth.login_ex)
+      - TRUENAS_USERNAME=zfs-unlocker
+      - TRUENAS_API_KEY=1-replace-with-your-api-key
+      # Set to true only if your remote TrueNAS uses a self-signed certificate
+      - SKIP_CERT_VERIFY=false
+      # Check every 10 minutes (supports 5-field, 6-field, 7-field supercronic, or @every)
+      - CRONTAB=0 */10 * * * * * unlock
+      # Map datasets with ZFS__<pool>__<dataset> (nested paths supported via __)
+      - ZFS__tank__backups=replace-with-your-passphrase
+
+# Example 2: Using Docker secrets (FILE__* prefix)
+#
+# secrets:
+#   TRUENAS_API_KEY:
+#     file: ${PWD}/.secrets/api_key
+#   ZFS_BACKUPS_KEY:
+#     file: ${PWD}/.secrets/backups_passphrase
+#
+# services:
+#   truenas_unlock:
+#     image: ghcr.io/<your-github-username>/truenas-zfs-unlocker:latest
+#     restart: unless-stopped
+#     read_only: true
+#     security_opt:
+#       - no-new-privileges:true
+#     cap_drop:
+#       - ALL
+#     secrets:
+#       - TRUENAS_API_KEY
+#       - ZFS_BACKUPS_KEY
+#     environment:
+#       - TZ=America/Chicago
+#       - TRUENAS_HOST=10.0.0.1:443
+#       - TRUENAS_USERNAME=zfs-unlocker
+#       - FILE__TRUENAS_API_KEY=/run/secrets/TRUENAS_API_KEY
+#       - FILE__ZFS__tank__backups=/run/secrets/ZFS_BACKUPS_KEY
+#       - CRONTAB=0 */10 * * * * * unlock
