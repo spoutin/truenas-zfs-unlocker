@@ -193,7 +193,8 @@ func TestUnlockWithLoginExAndNotificationHandling(t *testing.T) {
 	}
 }
 
-func TestLoginWithAPIKeyFallbackAndJobWait(t *testing.T) {
+func TestLoginWithAPIKeyFallbackAndJobPolling(t *testing.T) {
+	var polls int
 	host, cleanup := startMockTrueNAS(t, func(ctx context.Context, conn *websocket.Conn, req rpcRequest) {
 		switch req.Method {
 		case "auth.login_with_api_key":
@@ -209,24 +210,33 @@ func TestLoginWithAPIKeyFallbackAndJobWait(t *testing.T) {
 				"result":  map[string]any{"id": "pool/data", "locked": true},
 			})
 		case "pool.dataset.unlock":
-			// Return a numeric job ID to verify core.job_wait fallback.
+			// TrueNAS 27.0 job methods return a numeric job ID.
 			sendJSON(t, ctx, conn, map[string]any{
 				"jsonrpc": "2.0",
 				"id":      req.ID,
 				"result":  42,
 			})
-		case "core.job_wait":
-			var jobID int
-			_ = json.Unmarshal(req.Params[0], &jobID)
-			if jobID != 42 {
-				t.Errorf("core.job_wait jobID = %d, want 42", jobID)
+		case "core.get_jobs":
+			polls++
+			state := "RUNNING"
+			var result any
+			if polls >= 2 {
+				state = "SUCCESS"
+				result = map[string]any{
+					"unlocked": []string{"pool/data"},
+					"failed":   map[string]any{},
+				}
 			}
 			sendJSON(t, ctx, conn, map[string]any{
 				"jsonrpc": "2.0",
 				"id":      req.ID,
-				"result": map[string]any{
-					"unlocked": []string{"pool/data"},
-					"failed":   map[string]any{},
+				"result": []map[string]any{
+					{
+						"id":     42,
+						"state":  state,
+						"result": result,
+						"error":  nil,
+					},
 				},
 			})
 		}
@@ -251,6 +261,58 @@ func TestLoginWithAPIKeyFallbackAndJobWait(t *testing.T) {
 	})
 	if len(results) != 1 || results[0].Status != truenas.StatusUnlocked || results[0].Err != nil {
 		t.Fatalf("results = %+v, want Unlocked with nil Err", results)
+	}
+	if polls < 2 {
+		t.Errorf("core.get_jobs polls = %d, want >= 2", polls)
+	}
+}
+
+func TestUnlockJobFailedStateReturnsError(t *testing.T) {
+	host, cleanup := startMockTrueNAS(t, func(ctx context.Context, conn *websocket.Conn, req rpcRequest) {
+		switch req.Method {
+		case "auth.login_with_api_key":
+			sendJSON(t, ctx, conn, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": true})
+		case "pool.dataset.get_instance":
+			sendJSON(t, ctx, conn, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"id": "pool/data", "locked": true}})
+		case "pool.dataset.unlock":
+			sendJSON(t, ctx, conn, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": 77})
+		case "core.get_jobs":
+			sendJSON(t, ctx, conn, map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result": []map[string]any{
+					{
+						"id":    77,
+						"state": "FAILED",
+						"error": "Key verification failed",
+					},
+				},
+			})
+		}
+	})
+	defer cleanup()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	client, err := truenas.Dial(ctx, truenas.Options{
+		Host:           host,
+		APIKey:         "1-key",
+		SkipCertVerify: true,
+	})
+	if err != nil {
+		t.Fatalf("Dial() unexpected error: %v", err)
+	}
+	defer client.Close()
+
+	results := client.EnsureUnlocked(ctx, []config.Dataset{
+		{Path: "pool/data", Passphrase: "bad-passphrase"},
+	})
+	if len(results) != 1 || results[0].Status != truenas.StatusFailed || results[0].Err == nil {
+		t.Fatalf("results = %+v, want StatusFailed with error", results)
+	}
+	if !strings.Contains(results[0].Err.Error(), "Key verification failed") {
+		t.Errorf("Err = %q, want substring %q", results[0].Err.Error(), "Key verification failed")
 	}
 }
 

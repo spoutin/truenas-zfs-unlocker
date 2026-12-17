@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ablack/truenas-zfs-unlocker/internal/config"
 )
@@ -97,6 +98,13 @@ func (c *Client) isLocked(ctx context.Context, datasetPath string) (bool, error)
 	return inst.Locked, nil
 }
 
+type jobEntry struct {
+	ID     int64           `json:"id"`
+	State  string          `json:"state"`
+	Result json.RawMessage `json:"result"`
+	Error  *string         `json:"error"`
+}
+
 func (c *Client) unlockDataset(ctx context.Context, datasetPath, passphrase string) error {
 	opts := unlockPayload{
 		KeyFile:           false,
@@ -116,13 +124,25 @@ func (c *Client) unlockDataset(ctx context.Context, datasetPath, passphrase stri
 		return err
 	}
 
-	// If TrueNAS returned a numeric job ID rather than the completed result,
-	// wait for the job to finish via core.job_wait.
+	// TrueNAS 27.0 job methods return a numeric job ID; poll core.get_jobs
+	// until the job completes and retrieve its result.
 	var jobID int64
 	if err := json.Unmarshal(raw, &jobID); err == nil && jobID > 0 {
-		raw, err = c.Call(ctx, "core.job_wait", jobID)
+		raw, err = c.waitForJob(ctx, jobID)
 		if err != nil {
-			return fmt.Errorf("waiting for unlock job %d: %w", jobID, err)
+			return err
+		}
+		// If TrueNAS redacted the job result (null/empty), verify via get_instance.
+		trimmed := strings.TrimSpace(string(raw))
+		if trimmed == "" || trimmed == "null" {
+			locked, checkErr := c.isLocked(ctx, datasetPath)
+			if checkErr != nil {
+				return fmt.Errorf("verifying unlock state after job %d: %w", jobID, checkErr)
+			}
+			if locked {
+				return fmt.Errorf("dataset %q is still locked after unlock job %d succeeded", datasetPath, jobID)
+			}
+			return nil
 		}
 	}
 
@@ -145,6 +165,45 @@ func (c *Client) unlockDataset(ctx context.Context, datasetPath, passphrase stri
 	}
 
 	return nil
+}
+
+func (c *Client) waitForJob(ctx context.Context, jobID int64) (json.RawMessage, error) {
+	filter := []any{[]any{"id", "=", jobID}}
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		raw, err := c.Call(ctx, "core.get_jobs", filter)
+		if err != nil {
+			return nil, fmt.Errorf("polling unlock job %d: %w", jobID, err)
+		}
+
+		var jobs []jobEntry
+		if err := json.Unmarshal(raw, &jobs); err != nil {
+			return nil, fmt.Errorf("decoding core.get_jobs response for job %d: %w", jobID, err)
+		}
+		if len(jobs) == 0 {
+			return nil, fmt.Errorf("unlock job %d not found", jobID)
+		}
+
+		job := jobs[0]
+		switch job.State {
+		case "SUCCESS":
+			return job.Result, nil
+		case "FAILED", "ABORTED":
+			msg := job.State
+			if job.Error != nil && *job.Error != "" {
+				msg = *job.Error
+			}
+			return nil, fmt.Errorf("unlock job %d %s: %s", jobID, strings.ToLower(job.State), msg)
+		}
+
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("waiting for unlock job %d: %w", jobID, ctx.Err())
+		case <-ticker.C:
+		}
+	}
 }
 
 func extractFailureMessage(raw json.RawMessage) string {
