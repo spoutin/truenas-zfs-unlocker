@@ -5,6 +5,11 @@ on:
     branches: [main]
     tags:
       - "v*.*.*"
+    paths-ignore:
+      - "README.md"
+      - "docker-compose.example.yml"
+      - ".gitignore"
+      - ".github/dependabot.yml"
   schedule:
     # Rebuild weekly on Sunday at 04:00 UTC to pick up base image & Go security updates.
     - cron: "0 4 * * 0"
@@ -60,8 +65,11 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          sbom: true
-          provenance: mode=max
+          # Emit Docker Manifest List v2 (not OCI Image Index) so TrueNAS's
+          # image update checker parses per-platform digests accurately.
+          # SLSA build provenance is still attached out-of-band below.
+          sbom: false
+          provenance: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
