@@ -70,6 +70,7 @@ jobs:
           # SLSA build provenance is still attached out-of-band below.
           sbom: false
           provenance: false
+          outputs: type=registry,oci-mediatypes=false
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
