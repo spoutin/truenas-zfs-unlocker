@@ -3,6 +3,6 @@ module github.com/ablack/truenas-zfs-unlocker
 go 1.27.0
 
 require (
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/robfig/cron/v3 v3.0.1
 )
